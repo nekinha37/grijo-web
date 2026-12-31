@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Grijó Futsal">
+<link rel="apple-touch-icon" href="emblema_menu.png">
+<title>Grijó Futsal</title>
+<style>
+body{margin:0;font-family:-apple-system,sans-serif;background:#000;color:#111;text-align:center;padding-bottom:env(safe-area-inset-bottom)}
+.menu{min-height:100vh;background:url(fundo_menu.jpg) center/cover;color:#fff;padding-top:env(safe-area-inset-top)}
+.menu img{width:210px;margin-top:16px}
+.ball{display:block;margin:14px auto;width:110px;height:110px;border-radius:50%;border:3px solid #E8B830;background:#0a0a0ad9;color:#fff}
+.page{background:#fff;min-height:100vh}
+header{background:#D10A2C;color:#fff;padding:calc(env(safe-area-inset-top) + 12px) 12px 12px;font-weight:700;font-size:19px;text-align:left}
+main{padding:14px}
+h3{background:#F2F3F5;font-size:13px;padding:8px;margin:16px 0 4px}
+button,input{font-size:16px;font-family:inherit}
+button{border:1px solid #D10A2C;background:#fff;color:#D10A2C;border-radius:20px;padding:9px 16px;margin:4px}
+button.on{background:#D10A2C;color:#fff}
+input{display:block;box-sizing:border-box;width:90%;max-width:320px;margin:8px auto;padding:10px;border:1px solid #999;border-radius:8px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:8px 4px;border-bottom:1px solid #ddd;text-align:left}
+.row img,.dot{width:30px;height:30px;border-radius:50%;vertical-align:middle;margin-right:8px}
+.dot{display:inline-block;background:#D10A2C;color:#fff;text-align:center;line-height:30px;font-size:13px}
+.box{padding:24px 12px;background:#000000b0;margin:16px;border-radius:16px}
+</style>
+</head>
+<body>
+<div id="app" class="menu">A carregar...</div>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import * as A from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import * as F from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const fb = initializeApp({apiKey:"AIzaSyC85K_6P6m7E0HcZgyNf7qMXbBDhiEnlXA",
+  authDomain:"grijofutsal.firebaseapp.com", projectId:"grijofutsal"});
+const auth = A.getAuth(fb), db = F.getFirestore(fb);
+const app = document.getElementById("app");
+let user, view = "menu", sel, players = [];
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const all = async (...p) => (await F.getDocs(F.collection(db, ...p))).docs.map(d => ({id:d.id, ...d.data()}));
+const one = async (...p) => (await F.getDoc(F.doc(db, ...p))).data() || {};
+const eur = v => (v || 0).toFixed(2).replace(".", ",") + " €";
+const sum = (a, f) => a.reduce((t, x) => t + (f(x) || 0), 0);
+const when = g => g.gameAt || g.createdAt || 0;
+const month = t => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0"); };
+const line = (l, r) => `<div class="row"><span>${l}</span><b>${r}</b></div>`;
+const face = p => (/^[A-Za-z0-9+\/=]+$/.test(p.photo || "")
+  ? `<img src="data:image/jpeg;base64,${p.photo}">` : `<span class="dot">${esc(p.number)}</span>`) + esc(p.nick);
+const on = (id, fn) => document.getElementById(id)?.addEventListener("click", fn);
+const val = id => document.getElementById(id).value.trim();
+const page = (title, html) => {
+  app.className = "page";
+  app.innerHTML = `<header><span id="back">←</span> &nbsp;${title}</header><main>${html}</main>`;
+  on("back", () => { view = "menu"; render(); });
+};
+
+function login() {
+  app.className = "menu";
+  app.innerHTML = `<img src="emblema_menu.png"><div class="box">
+    <input id="email" type="email" placeholder="Email"><input id="pass" type="password" placeholder="Palavra-passe">
+    <button id="in" class="on">Entrar</button><button id="new">Criar conta</button>
+    <button id="reset">Esqueci-me da palavra-passe</button><p id="msg"></p></div>`;
+  const msg = t => document.getElementById("msg").textContent = t;
+  const run = f => f(auth, val("email"), val("pass")).catch(e => msg("Não foi possível: " + e.code));
+  on("in", () => run(A.signInWithEmailAndPassword));
+  on("new", () => run(A.createUserWithEmailAndPassword));
+  on("reset", () => A.sendPasswordResetEmail(auth, val("email"))
+    .then(() => msg("Vê o teu email (e o spam).")).catch(() => msg("Escreve primeiro o teu email.")));
+}
+
+function profile() {
+  page("O teu perfil", `<input id="first" placeholder="Primeiro nome"><input id="last" placeholder="Último nome">
+    <input id="nick" placeholder="Alcunha"><input id="age" type="number" placeholder="Idade">
+    <input id="number" type="number" placeholder="Número da camisola"><button id="save" class="on">Guardar</button>`);
+  on("save", async () => {
+    if (!val("first") || !val("last") || !val("nick") || !val("age") || !val("number")) return alert("Preenche tudo.");
+    await F.setDoc(F.doc(db, "players", user.uid), {first:val("first"), last:val("last"), nick:val("nick"),
+      age:parseInt(val("age")), number:parseInt(val("number")), role:"jogador"});
+    render();
+  });
+}
+
+function photo() {
+  const input = Object.assign(document.createElement("input"), {type:"file", accept:"image/*"});
+  input.onchange = () => {
+    const img = new Image();
+    img.onload = async () => {
+      const c = document.createElement("canvas"); c.width = c.height = 160;
+      const s = Math.min(img.width, img.height);
+      c.getContext("2d").drawImage(img, (img.width-s)/2, (img.height-s)/2, s, s, 0, 0, 160, 160);
+      await F.updateDoc(F.doc(db, "players", user.uid), {photo: c.toDataURL("image/jpeg", .75).split(",")[1]});
+      render();
+    };
+    img.src = URL.createObjectURL(input.files[0]);
+  };
+  input.click();
+}
+
+async function jogo() {
+  const games = (await all("games")).sort((a,b) => when(a) - when(b));
+  const list = games.filter(g => !g.finished).concat(games.filter(g => g.finished).slice(-1));
+  const g = list.find(x => x.id === sel) || list[0];
+  let html = `<button id="photo">A minha foto</button>`;
+  if (!g) { page("Jogo", html + "<p>Ainda não há convocatória.</p>"); on("photo", photo); return; }
+  const group = ids => players.filter(p => ids.includes(p.id)).map(p => `<div class="row"><span>${face(p)}</span></div>`).join("");
+  if (list.length > 1) html += list.map(x => `<div><button data-g="${x.id}" class="${x.id===g.id?"on":""}">${esc(x.date)}${x.finished?" · terminado":""}</button></div>`).join("");
+  html += `<p>${esc(g.date)} · ${esc(g.place)}</p>`;
+  if (g.whites) {
+    if (g.finished) {
+      const goals = await all("games", g.id, "goals");
+      const w = goals.filter(x => x.team === "whites").length;
+      html += `<h2>Brancos ${w} - ${goals.length - w} Pretos</h2>`;
+    }
+    html += `<h3>BRANCOS</h3>${group(g.whites)}<h3>PRETOS</h3>${group(g.blacks)}`;
+  } else {
+    const answers = await all("games", g.id, "answers");
+    const ids = v => answers.filter(a => a.going === v).map(a => a.id);
+    const mine = answers.find(a => a.id === user.uid)?.going;
+    html += `<button id="yes" class="${mine===true?"on":""}">Vou</button><button id="no" class="${mine===false?"on":""}">Não vou</button>
+      <h3>VÃO (${ids(true).length})</h3>${group(ids(true))}<h3>NÃO VÃO</h3>${group(ids(false))}`;
+  }
+  page("Jogo", html);
+  on("photo", photo);
+  const answer = v => async () => { await F.setDoc(F.doc(db, "games", g.id, "answers", user.uid), {going:v}); render(); };
+  on("yes", answer(true)); on("no", answer(false));
+  app.querySelectorAll("[data-g]").forEach(b => b.onclick = () => { sel = b.dataset.g; render(); });
+}
+
+async function matches() {
+  const done = (await all("games")).filter(g => g.finished && g.whites);
+  return Promise.all(done.map(async g => ({...g, goals: await all("games", g.id, "goals")})));
+}
+const inGame = (m, id) => m.whites.includes(id) || m.blacks.includes(id);
+
+async function rankings() {
+  const ms = await matches();
+  const rows = players.map(p => {
+    let w = 0, d = 0, l = 0;
+    ms.filter(m => inGame(m, p.id)).forEach(m => {
+      const white = m.goals.filter(x => x.team === "whites").length;
+      const diff = (2*white - m.goals.length) * (m.whites.includes(p.id) ? 1 : -1);
+      diff > 0 ? w++ : diff < 0 ? l++ : d++;
+    });
+    return {p, w, d, l, played: w+d+l, goals: sum(ms, m => m.goals.filter(x => x.player === p.id).length)};
+  });
+  const table = (title, key, text) => `<h3>${title}</h3>` +
+    [...rows].sort((a,b) => b[key]-a[key]).map(r => line(face(r.p), text(r))).join("");
+  page("Rankings", table("MELHORES MARCADORES", "goals", r => r.goals) +
+    table("ASSIDUIDADE", "played", r => `${r.played} de ${ms.length}`) +
+    table("VITÓRIAS · EMPATES · DERROTAS", "w", r => `${r.w} · ${r.d} · ${r.l}`));
+}
+
+async function tesouraria() {
+  const [ms, payments, extras, expenses, fees, box] = await Promise.all([matches(), all("payments"),
+    all("extras"), all("expenses"), one("settings", "fees"), one("settings", "cash")]);
+  const price = fees.price || 0, now = month(Date.now());
+  const games = (id, m) => ms.filter(x => month(when(x)) === m && inGame(x, id)).length +
+    (extras.find(e => e.id === `games_${id}_${m}`)?.games || 0);
+  const paid = (id, m) => payments.find(x => x.id === `${id}_${m}`)?.amount || 0;
+  const rows = players.map(p => {
+    const n = games(p.id, now);
+    return n || paid(p.id, now) ? line(`${face(p)} · ${n} j · ${eur(n*price)}`,
+      paid(p.id, now) >= n*price ? "Pago" : "Falta " + eur(n*price - paid(p.id, now))) : "";
+  }).join("");
+  const cash = (box.opening || 0) + sum(payments, x => x.amount) + sum(extras, x => x.paid) - sum(expenses, x => x.amount);
+  page("Tesouraria", `<h3>ESTE MÊS · ${eur(price)} por jogo</h3>${rows}
+    <h3>CAIXA</h3>${line("Dinheiro em caixa", eur(cash))}
+    <h3>DESPESAS</h3>${expenses.map(e => line(esc(e.date) + " · " + esc(e.label), eur(e.amount))).join("")}`);
+}
+
+async function render() {
+  if (!user) return login();
+  try {
+    players = await all("players");
+    if (!players.some(p => p.id === user.uid)) return profile();
+    if (view === "jogo") return await jogo();
+    if (view === "rankings") return await rankings();
+    if (view === "tesouraria") return await tesouraria();
+    app.className = "menu";
+    app.innerHTML = `<img src="emblema_menu.png">
+      <button class="ball" data-v="jogo">⚽<br>Jogo</button>
+      <button class="ball" data-v="rankings">🏆<br>Rankings</button>
+      <button class="ball" data-v="tesouraria">💶<br>Tesouraria</button>
+      <button id="out">Sair</button>`;
+    app.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; render(); });
+    on("out", () => A.signOut(auth));
+  } catch (e) {
+    page("Erro", `<p>${esc(e.message)}</p>`);
+  }
+}
+A.onAuthStateChanged(auth, u => { user = u; view = "menu"; render(); });
+</script>
+</body>
+</html>
