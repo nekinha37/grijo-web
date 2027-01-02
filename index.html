@@ -11,11 +11,12 @@
 body{margin:0;font-family:-apple-system,sans-serif;background:#000;color:#111;text-align:center;padding-bottom:env(safe-area-inset-bottom)}
 .menu{min-height:100vh;background:url(fundo_menu.jpg) center/cover;color:#fff;padding-top:env(safe-area-inset-top)}
 .menu img{width:210px;margin-top:16px}
-.ball{display:block;margin:14px auto;width:110px;height:110px;border-radius:50%;border:3px solid #E8B830;background:#0a0a0ad9;color:#fff}
+.ball{display:block;margin:14px auto;width:98px;height:98px;border-radius:50%;border:3px solid #E8B830;background:#0a0a0ad9;color:#fff}
 .page{background:#fff;min-height:100vh}
 header{background:#D10A2C;color:#fff;padding:calc(env(safe-area-inset-top) + 12px) 12px 12px;font-weight:700;font-size:19px;text-align:left}
 main{padding:14px}
 h3{background:#F2F3F5;font-size:13px;padding:8px;margin:16px 0 4px}
+select{display:block;margin:8px auto;font-size:16px;padding:8px}
 button,input{font-size:16px;font-family:inherit}
 button{border:1px solid #D10A2C;background:#fff;color:#D10A2C;border-radius:20px;padding:9px 16px;margin:4px}
 button.on{background:#D10A2C;color:#fff}
@@ -171,6 +172,75 @@ async function tesouraria() {
     <h3>DESPESAS</h3>${expenses.map(e => line(esc(e.date) + " · " + esc(e.label), eur(e.amount))).join("")}`);
 }
 
+const TYPES = [["win","A minha equipa ganha",2,true],["by3","Ganhamos por 3 ou mais",2,true],
+  ["score1","Eu marco",3,true],["score2","Eu marco 2 ou mais",3,true],["first","Primeiro marcador",3],
+  ["top","Melhor marcador",3],["total","Total de golos",2],["exact","Número exato de golos",10]];
+const scored = (g, id) => g.goals.filter(x => x.player === id).length;
+const margin = (g, id) => (2*g.goals.filter(x => x.team === "whites").length - g.goals.length) * (g.whites.includes(id) ? 1 : -1);
+function won(b, g) {
+  const id = b.player, c = b.choice;
+  if (b.type === "win") return inGame(g, id) && margin(g, id) > 0;
+  if (b.type === "by3") return inGame(g, id) && margin(g, id) >= 3;
+  if (b.type === "score1") return scored(g, id) >= 1;
+  if (b.type === "score2") return scored(g, id) >= 2;
+  if (b.type === "first") return [...g.goals].sort((a,z) => a.at - z.at)[0]?.player === c;
+  if (b.type === "top") return scored(g, c) > 0 && g.goals.every(x => scored(g, x.player) <= scored(g, c));
+  if (b.type === "total") return c === "mais" ? g.goals.length > 15 : g.goals.length <= 15;
+  if (b.type === "exact") return String(g.goals.length) === c;
+  return false;
+}
+
+async function apostas() {
+  const games = await Promise.all((await all("games")).filter(g => g.whites).map(async g =>
+    ({...g, goals: await all("games", g.id, "goals"), bets: await all("games", g.id, "bets")})));
+  const mine = (g, id) => g.bets.filter(b => b.player === id);
+  const done = games.filter(g => g.finished);
+  const mult = t => TYPES.find(x => x[0] === t)?.[2] || 2;
+  const profit = id => sum(done, g => sum(mine(g, id), b => won(b, g) ? b.stake*(mult(b.type)-1) : -b.stake));
+  const balance = id => 100 + profit(id)
+    + sum(done.filter(g => inGame(g, id)), g => 10 + 5*scored(g, id) + (margin(g, id) > 0 ? 10 : 0))
+    - sum(games.filter(g => !g.finished), g => sum(mine(g, id), b => b.stake));
+  const nick = id => esc(players.find(p => p.id === id)?.nick);
+  const open = games.filter(g => !g.finished && !g.startedAt);
+  let html = `<h2>${balance(user.uid)} moedas</h2><p>Jogar +10 · Golo +5 · Vitória +10</p>`;
+  if (!open.length) html += "<p>Não há jogos abertos para apostar.</p>";
+  open.forEach((g, i) => {
+    const playing = inGame(g, user.uid);
+    const team = g.whites.includes(user.uid) ? g.whites : g.blacks;
+    const options = players.filter(p => playing ? team.includes(p.id) : inGame(g, p.id))
+      .map(p => `<option value="${p.id}">${esc(p.nick)}</option>`).join("");
+    html += `<h3>${esc(g.date)}</h3>`;
+    TYPES.filter(t => playing || !t[3]).forEach(([type, title, x]) => {
+      const bet = mine(g, user.uid).find(b => b.type === type), key = i + "-" + type;
+      const named = type === "first" || type === "top";
+      html += line(title, "paga x" + x);
+      if (bet) {
+        html += `<p>Apostaste ${Number(bet.stake)} ${named ? nick(bet.choice) : esc(bet.choice)}
+          <button data-del="${key}">Anular</button></p>`;
+        return;
+      }
+      if (named) html += `<select id="c${key}"><option value="">Escolher jogador</option>${options}</select>`;
+      if (type === "total") html += `<select id="c${key}"><option value="mais">16 ou mais</option><option value="menos">15 ou menos</option></select>`;
+      if (type === "exact") html += `<input id="c${key}" type="number" placeholder="Quantos golos?">`;
+      html += `<input id="s${key}" type="number" value="10" aria-label="Moedas"><button data-bet="${key}">Apostar</button>`;
+    });
+  });
+  html += `<h3>MELHOR APOSTADOR (lucro · saldo)</h3>` + players.filter(p => p.role !== "convidado")
+    .sort((a,b) => profit(b.id) - profit(a.id)).map(p => line(face(p), `${profit(p.id)} · ${balance(p.id)}`)).join("");
+  page("Apostas", html);
+  const ref = key => { const [i, type] = key.split("-");
+    return [F.doc(db, "games", open[i].id, "bets", `${user.uid}_${type}`), type]; };
+  const save = p => p.then(render).catch(() => alert("Não deu. O jogo já deve ter começado."));
+  app.querySelectorAll("[data-del]").forEach(b => b.onclick = () => save(F.deleteDoc(ref(b.dataset.del)[0])));
+  app.querySelectorAll("[data-bet]").forEach(b => b.onclick = () => {
+    const key = b.dataset.bet, [doc, type] = ref(key);
+    const stake = parseInt(val("s" + key)), choice = document.getElementById("c" + key)?.value ?? "";
+    const needs = ["first","top","total","exact"].includes(type);
+    if (!(stake > 0) || stake > balance(user.uid) || (needs && choice === "")) return alert("Confirma a escolha e as moedas.");
+    save(F.setDoc(doc, {player: user.uid, type, choice, stake}));
+  });
+}
+
 async function render() {
   if (!user) return login();
   try {
@@ -179,11 +249,13 @@ async function render() {
     if (view === "jogo") return await jogo();
     if (view === "rankings") return await rankings();
     if (view === "tesouraria") return await tesouraria();
+    if (view === "apostas") return await apostas();
     app.className = "menu";
     app.innerHTML = `<img src="emblema_menu.png">
       <button class="ball" data-v="jogo">⚽<br>Jogo</button>
       <button class="ball" data-v="rankings">🏆<br>Rankings</button>
       <button class="ball" data-v="tesouraria">💶<br>Tesouraria</button>
+      <button class="ball" data-v="apostas">🎲<br>Apostas</button>
       <button id="out">Sair</button>`;
     app.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; render(); });
     on("out", () => A.signOut(auth));
